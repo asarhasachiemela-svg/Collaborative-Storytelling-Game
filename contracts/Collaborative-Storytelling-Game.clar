@@ -217,3 +217,131 @@
     none
   )
 )
+
+
+(define-map story-metrics
+  { story-id: uint }
+  {
+    view-count: uint,
+    engagement-score: uint,
+    last-viewed: uint,
+    total-chapters: uint
+  }
+)
+
+(define-map user-analytics
+  { user: principal }
+  {
+    total-views: uint,
+    stories-created: uint,
+    chapters-submitted: uint,
+    engagement-rating: uint
+  }
+)
+
+(define-data-var leaderboard-updated uint u0)
+
+(define-read-only (get-story-metrics (id uint))
+  (default-to 
+    { view-count: u0, engagement-score: u0, last-viewed: u0, total-chapters: u0 }
+    (map-get? story-metrics { story-id: id })
+  )
+)
+
+(define-read-only (get-user-analytics (user principal))
+  (default-to 
+    { total-views: u0, stories-created: u0, chapters-submitted: u0, engagement-rating: u0 }
+    (map-get? user-analytics { user: user })
+  )
+)
+
+(define-public (record-story-view (id uint))
+  (let (
+    (current-metrics (get-story-metrics id))
+    (story-data (unwrap! (get-story id) err-not-found))
+    (story-author (get author story-data))
+    (current-user-analytics (get-user-analytics story-author))
+  )
+    (map-set story-metrics
+      { story-id: id }
+      (merge current-metrics {
+        view-count: (+ (get view-count current-metrics) u1),
+        last-viewed: stacks-block-height
+      })
+    )
+    (map-set user-analytics
+      { user: story-author }
+      (merge current-user-analytics {
+        total-views: (+ (get total-views current-user-analytics) u1)
+      })
+    )
+    (ok true)
+  )
+)
+
+(define-public (update-story-engagement (id uint))
+  (let (
+    (current-metrics (get-story-metrics id))
+    (view-count (get view-count current-metrics))
+    (num-chapters (count-story-chapters id))
+    (engagement-score (calculate-engagement-score view-count num-chapters))
+  )
+    (map-set story-metrics
+      { story-id: id }
+      (merge current-metrics {
+        total-chapters: num-chapters,
+        engagement-score: engagement-score
+      })
+    )
+    (ok engagement-score)
+  )
+)
+
+
+(define-private (count-story-chapters (id uint))
+  u1
+)
+
+(define-private (calculate-engagement-score (views uint) (num-chapters uint))
+  (+ (* views u2) (* num-chapters u5))
+)
+
+(define-read-only (get-top-stories (limit uint))
+  (let (
+    (current-story-count (var-get story-id))
+    (story-ids (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10))
+  )
+    (filter is-valid-story-with-metrics story-ids)
+  )
+)
+
+
+
+(define-private (is-valid-story-with-metrics (id uint))
+  (and 
+    (is-some (get-story id))
+    (> (get engagement-score (get-story-metrics id)) u0)
+  )
+)
+
+(define-private (update-user-story-count (user principal))
+  (let ((current-analytics (get-user-analytics user)))
+    (map-set user-analytics
+      { user: user }
+      (merge current-analytics {
+        stories-created: (+ (get stories-created current-analytics) u1)
+      })
+    )
+  )
+)
+
+(define-private (update-user-chapter-count (user principal))
+  (let ((current-analytics (get-user-analytics user)))
+    (map-set user-analytics
+      { user: user }
+      (merge current-analytics {
+        chapters-submitted: (+ (get chapters-submitted current-analytics) u1)
+      })
+    )
+  )
+)
