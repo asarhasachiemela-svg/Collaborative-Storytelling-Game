@@ -345,3 +345,106 @@
     )
   )
 )
+
+(define-map story-tips
+  { story-id: uint, tipper: principal }
+  { amount: uint, tipped-at: uint }
+)
+
+(define-map creator-earnings
+  { creator: principal }
+  { total-earned: uint, withdrawn: uint }
+)
+
+(define-map chapter-tips
+  { chapter-id: uint, tipper: principal }
+  { amount: uint, tipped-at: uint }
+)
+
+(define-constant err-invalid-amount (err u106))
+(define-constant err-insufficient-balance (err u107))
+(define-constant err-transfer-failed (err u108))
+(define-constant min-tip-amount u1000000)
+
+(define-read-only (get-creator-earnings (creator principal))
+  (default-to 
+    { total-earned: u0, withdrawn: u0 }
+    (map-get? creator-earnings { creator: creator })
+  )
+)
+
+(define-read-only (get-pending-earnings (creator principal))
+  (let ((earnings-data (get-creator-earnings creator)))
+    (- (get total-earned earnings-data) (get withdrawn earnings-data))
+  )
+)
+
+(define-read-only (get-story-tip (id uint) (tipper principal))
+  (map-get? story-tips { story-id: id, tipper: tipper })
+)
+
+(define-public (tip-story (id uint) (amount uint))
+  (let (
+    (story-data (unwrap! (get-story id) err-not-found))
+    (author (get author story-data))
+    (current-earnings (get-creator-earnings author))
+  )
+    (asserts! (>= amount min-tip-amount) err-invalid-amount)
+    (try! (stx-transfer? amount tx-sender (as-contract tx-sender)))
+    
+    (map-set story-tips
+      { story-id: id, tipper: tx-sender }
+      { amount: amount, tipped-at: stacks-block-height }
+    )
+    
+    (map-set creator-earnings
+      { creator: author }
+      (merge current-earnings {
+        total-earned: (+ (get total-earned current-earnings) amount)
+      })
+    )
+    (ok true)
+  )
+)
+
+(define-public (tip-chapter (id uint) (amount uint))
+  (let (
+    (chapter-data (unwrap! (get-chapter id) err-not-found))
+    (author (get author chapter-data))
+    (current-earnings (get-creator-earnings author))
+  )
+    (asserts! (>= amount min-tip-amount) err-invalid-amount)
+    (try! (stx-transfer? amount tx-sender (as-contract tx-sender)))
+    
+    (map-set chapter-tips
+      { chapter-id: id, tipper: tx-sender }
+      { amount: amount, tipped-at: stacks-block-height }
+    )
+    
+    (map-set creator-earnings
+      { creator: author }
+      (merge current-earnings {
+        total-earned: (+ (get total-earned current-earnings) amount)
+      })
+    )
+    (ok true)
+  )
+)
+
+(define-public (withdraw-earnings)
+  (let (
+    (earnings-data (get-creator-earnings tx-sender))
+    (pending-amount (- (get total-earned earnings-data) (get withdrawn earnings-data)))
+  )
+    (asserts! (> pending-amount u0) err-insufficient-balance)
+    (try! (as-contract (stx-transfer? pending-amount tx-sender tx-sender)))
+    
+    (map-set creator-earnings
+      { creator: tx-sender }
+      (merge earnings-data {
+        withdrawn: (get total-earned earnings-data)
+      })
+    )
+    (ok pending-amount)
+  )
+)
