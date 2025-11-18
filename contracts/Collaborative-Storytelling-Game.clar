@@ -6,6 +6,12 @@
 (define-constant err-chapter-not-pending (err u104))
 (define-constant err-invalid-chapter (err u105))
 
+(define-constant err-invalid-collaborator (err u109))
+(define-constant err-collaboration-exists (err u110))
+(define-constant err-not-collaborator (err u111))
+(define-constant err-collaboration-not-found (err u112))
+
+
 (define-data-var story-id uint u0)
 (define-data-var chapter-count uint u0)
 (define-data-var min-votes-required uint u3)
@@ -446,5 +452,103 @@
       })
     )
     (ok pending-amount)
+  )
+)
+
+(define-map collaboration-requests
+  { requester: principal, collaborator: principal, chapter-proposal-id: uint }
+  { status: (string-ascii 20), created-at: uint }
+)
+
+(define-map collaboration-partnerships
+  { chapter-id: uint }
+  { primary-author: principal, co-author: principal, rewards-split: bool }
+)
+
+(define-data-var chapter-proposal-count uint u0)
+
+(define-read-only (get-collaboration-request (requester principal) (collaborator principal) (proposal-id uint))
+  (map-get? collaboration-requests { requester: requester, collaborator: collaborator, chapter-proposal-id: proposal-id })
+)
+
+(define-read-only (get-collaboration-partnership (chapter-id uint))
+  (map-get? collaboration-partnerships { chapter-id: chapter-id })
+)
+
+(define-public (request-collaboration (collaborator principal) (proposal-id uint))
+  (begin
+    (asserts! (not (is-eq tx-sender collaborator)) err-invalid-collaborator)
+    (asserts! (is-none (get-collaboration-request tx-sender collaborator proposal-id)) err-collaboration-exists)
+    (map-set collaboration-requests
+      { requester: tx-sender, collaborator: collaborator, chapter-proposal-id: proposal-id }
+      { status: "pending", created-at: stacks-block-height }
+    )
+    (ok true)
+  )
+)
+
+(define-public (accept-collaboration (requester principal) (proposal-id uint))
+  (let (
+    (request-data (unwrap! (get-collaboration-request requester tx-sender proposal-id) err-collaboration-not-found))
+  )
+    (asserts! (is-eq (get status request-data) "pending") err-collaboration-not-found)
+    (map-set collaboration-requests
+      { requester: requester, collaborator: tx-sender, chapter-proposal-id: proposal-id }
+      (merge request-data { status: "accepted" })
+    )
+    (ok true)
+  )
+)
+
+(define-public (submit-collaborative-chapter 
+  (parent-story-id uint) 
+  (title (string-ascii 100)) 
+  (content (string-ascii 1000))
+  (co-author principal)
+  (proposal-id uint))
+  (let (
+    (new-chapter-id (+ (var-get chapter-count) u1))
+    (collab-request (unwrap! (get-collaboration-request tx-sender co-author proposal-id) err-collaboration-not-found))
+  )
+    (asserts! (is-eq (get status collab-request) "accepted") err-not-collaborator)
+    (asserts! (is-some (map-get? stories { story-id: parent-story-id })) err-not-found)
+    (map-set chapters
+      { chapter-id: new-chapter-id }
+      {
+        story-id: parent-story-id,
+        title: title,
+        content: content,
+        author: tx-sender,
+        votes-for: u0,
+        votes-against: u0,
+        created-at: stacks-block-height,
+        status: "pending"
+      }
+    )
+    (map-set collaboration-partnerships
+      { chapter-id: new-chapter-id }
+      { primary-author: tx-sender, co-author: co-author, rewards-split: false }
+    )
+    (var-set chapter-count new-chapter-id)
+    (ok new-chapter-id)
+  )
+)
+
+(define-public (distribute-collaboration-rewards (chapter-id uint))
+  (let (
+    (partnership (unwrap! (get-collaboration-partnership chapter-id) err-collaboration-not-found))
+    (chapter-data (unwrap! (get-chapter chapter-id) err-not-found))
+    (primary (get primary-author partnership))
+    (co-auth (get co-author partnership))
+  )
+    (asserts! (is-eq (get status chapter-data) "approved") err-invalid-chapter)
+    (asserts! (not (get rewards-split partnership)) err-already-voted)
+    (increase-reputation primary u5)
+    (increase-reputation co-auth u5)
+    (map-set collaboration-partnerships
+      { chapter-id: chapter-id }
+      (merge partnership { rewards-split: true })
+    )
+    (ok true)
   )
 )
